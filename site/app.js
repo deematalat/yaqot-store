@@ -54,7 +54,8 @@ function shade(hex, amt) {
 const cv = c => { const h = hexFor(c); return `--c:${h};--c2:${shade(h, .35)};--c3:${shade(h, -.45)}`; };
 const sw = c => { const h = hexFor(c); return `radial-gradient(circle,${shade(h, .35)},${h} 58%,${shade(h, -.45)})`; };
 const irisHTML = c => `<div class="iris" style="${cv(c)}"></div>`;
-const visual = (c, alt) => c.img ? `<img src="${esc(c.img)}" alt="${esc(alt || c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'iris'}))">` : irisHTML(c);
+const small = u => String(u).replace(/([?&]sz=)w\d+/, '$1w600');
+const visual = (c, alt, sm) => c.img ? `<img src="${esc(sm ? small(c.img) : c.img)}" decoding="async" alt="${esc(alt || c.name)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'iris'}))">` : irisHTML(c);
 
 // ------------------------------------------------------------------ أدوات
 const ils = v => `${Number(v).toLocaleString('en', { maximumFractionDigits: 2 })} ₪`;
@@ -77,6 +78,12 @@ let loadError = null;
 let loaded = false;
 let view = 'home';
 let state = { brand: null, color: null, dur: null, q: '', sort: 'new' };
+const METHODS = [
+  { k: 'jawwal', label: 'جوال باي', row: 'محفظة جوال باي', hint: 'حوّلي من تطبيق جوال باي إلى المحفظة:' },
+  { k: 'palpay', label: 'بال باي', row: 'محفظة بال باي', hint: 'حوّلي من تطبيق بال باي إلى المحفظة:' },
+  { k: 'bank', label: 'بنك فلسطين', row: 'حساب بنك فلسطين', hint: 'حوّلي من تطبيق بنك فلسطين إلى الحساب:' },
+];
+const methods = () => METHODS.filter(m => settings[m.k] && settings[m.k].number);
 let pay = { method: 'jawwal', receipt: null, receiptUrl: null, ref: '', sending: false, done: null, error: '' };
 
 function saveCart() { store.set('yaqot_cart', cart); }
@@ -108,31 +115,57 @@ const DEMO_DATA = {
     { id: 'D1', brand: 'Desio', name: 'Sensual Beauty', price: 120, dur: 'quarterly', powers: ['0.00'], desc: '', colors: [{ name: 'رمادي فضي', stock: 2 }, { name: 'عسلي', stock: 6 }] },
     { id: 'L2', brand: 'Lensme', name: 'Daily Natural', price: 45, dur: 'daily', powers: ['0.00', '-1.00', '-2.00'], desc: '', colors: [{ name: 'بني', stock: 12 }] },
   ],
-  settings: { open: true, jawwal: { number: '0567602284', name: '' }, bank: { number: '0595030092', name: 'روان أبو سمره' }, fees: { north: 15, gaza: 10, middle: 15, khanyounis: 20 }, instagram: 'yaqot_store9', whatsapp: '' },
+  settings: { open: true, jawwal: { number: '0567602284', name: '' }, palpay: { number: '0567602284', name: '' }, bank: { number: '0595030092', name: 'روان أبو سمره' }, fees: { north: 15, gaza: 10, middle: 15, khanyounis: 20 }, instagram: 'yaqot_store9', whatsapp: '' },
 };
 
-async function load() {
-  render(); // هيكل التحميل
-  try {
-    let data;
-    if (DEMO) {
-      data = JSON.parse(JSON.stringify(DEMO_DATA));
-    } else {
-      const res = await fetch(API + (API.includes('?') ? '&' : '?') + 'action=catalog', { cache: 'no-store' });
-      data = await res.json();
-      if (!data.ok) throw new Error(data.error || 'error');
-    }
-    products = data.products || [];
-    settings = Object.assign(settings, data.settings || {});
-    if (!settings.bank || !settings.bank.number) pay.method = 'jawwal';
-    loadError = null;
-    syncCart();
-  } catch (e) {
-    loadError = 'تعذر تحميل المنتجات. تأكدي من الاتصال بالإنترنت وحاولي مرة أخرى.';
-  }
-  loaded = true;
-  render();
+// الكتالوج: يظهر فوراً من آخر نسخة محفوظة على الجهاز، ثم يتحدّث من الملف بالخلفية
+const CAT_KEY = 'yaqot_catalog_v1';
+let catSig = '';
+function applyCatalog(data) {
+  products = data.products || [];
+  settings = Object.assign(settings, data.settings || {});
+  if (!methods().some(m => m.k === pay.method)) pay.method = (methods()[0] || { k: 'jawwal' }).k;
+  syncCart();
 }
+async function fetchCatalog() {
+  if (DEMO) return JSON.parse(JSON.stringify(DEMO_DATA));
+  const res = await fetch(API + (API.includes('?') ? '&' : '?') + 'action=catalog', { cache: 'no-store' });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || 'error');
+  return data;
+}
+async function load(silent) {
+  if (!loaded && !DEMO) {
+    try {
+      const cached = localStorage.getItem(CAT_KEY);
+      if (cached) { applyCatalog(JSON.parse(cached)); catSig = cached; loaded = true; }
+    } catch (e) { /* لا يوجد تخزين */ }
+  }
+  if (!silent) render(!loaded ? false : true);
+  try {
+    const data = await fetchCatalog();
+    const sig = JSON.stringify({ products: data.products, settings: data.settings });
+    loadError = null;
+    if (sig !== catSig || !loaded) {
+      catSig = sig;
+      try { if (!DEMO) localStorage.setItem(CAT_KEY, sig); } catch (e) { /* ممتلئ */ }
+      applyCatalog(data);
+      loaded = true;
+      safeRender();
+    }
+  } catch (e) {
+    if (!loaded) { loadError = 'تعذر تحميل المنتجات. تأكدي من الاتصال بالإنترنت وحاولي مرة أخرى.'; loaded = true; render(); }
+  }
+}
+// إعادة الرسم بدون إزعاج: لا نعيد رسم صفحة فيها خانة تكتب فيها الزبونة أو أثناء الإرسال
+function safeRender() {
+  const a = document.activeElement;
+  const typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && app.contains(a);
+  if (pay.sending || typing || view === 'checkout' || (view === 'pay' && pay.receipt)) { renderChrome(); return; }
+  render(true);
+}
+setInterval(() => { if (!document.hidden) load(true); }, 45000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && loaded) load(true); });
 
 // ------------------------------------------------------------------ التنقل
 const TABS = [['home', 'home', 'الرئيسية'], ['cart', 'bag', 'السلة']];
@@ -147,10 +180,12 @@ function renderChrome() {
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go(b.dataset.go); });
   $('#demoBar').hidden = !DEMO;
 }
-function render() {
+function render(quiet) {
   renderChrome();
-  app.classList.remove('fade'); void app.offsetWidth; app.classList.add('fade');
+  const y = window.scrollY;
+  if (!quiet) { app.classList.remove('fade'); void app.offsetWidth; app.classList.add('fade'); }
   ({ home, product, cart: cartView, checkout, pay: payView })[view]();
+  if (quiet) window.scrollTo(0, y);
 }
 function addToCart(p, c, power, qty) {
   const key = p.id + '|' + c.name + '|' + power;
@@ -179,7 +214,7 @@ function heroHTML() {
    <div class="shade"></div>
    <div class="over"><span class="kicker">${ic('shield')} عدسات أصلية ومضمونة</span>
     <h1>لون عيونك<br><em>كما تحبينه</em></h1>
-    <p>توصيل لغزة والشمال والوسطى وخانيونس • الدفع عبر جوال باي أو بنك فلسطين</p>
+    <p>توصيل لغزة والشمال والوسطى وخانيونس • الدفع عبر جوال باي، بال باي أو بنك فلسطين</p>
     <div class="ctas"><a href="#shop" class="btn" id="toShop">تسوّقي الآن</a>${ig}</div>
     <div class="hdots">${HERO.map((_, i) => `<i class="${i === heroIdx ? 'on' : ''}"></i>`).join('')}</div></div></section>`;
 }
@@ -204,7 +239,7 @@ function home() {
    <div class="trust">
     <div>${ic('shield')}<b>أصلي 100%</b>ماركات معتمدة</div>
     <div>${ic('truck')}<b>توصيل لباب البيت</b>${isFinite(minFee) ? 'من ' + ils(minFee) : 'غزة والوسطى وخانيونس'}</div>
-    <div>${ic('wallet')}<b>دفع سهل</b>جوال باي أو بنك فلسطين</div>
+    <div>${ic('wallet')}<b>دفع سهل</b>جوال باي، بال باي أو بنك فلسطين</div>
    </div>
    <div class="sec-title" id="shop"><h2>الماركات</h2>${any ? '<button class="btn soft sm" id="clear">مسح الفلاتر</button>' : ''}</div>
    ${loading ? '<div class="brands">' + '<div class="skeleton" style="width:64px;height:64px;border-radius:50%"></div>'.repeat(5) + '</div>' :
@@ -242,7 +277,7 @@ function bindHero() {
 function card(p) {
   const cov = (state.color && p.colors.find(c => c.name === state.color)) || p.colors.find(c => c.stock) || p.colors[0];
   const off = p.old && p.old > p.price ? Math.round((1 - p.price / p.old) * 100) : 0;
-  return `<article class="card" style="${cv(cov)}"><button class="ph ${cov.img ? 'has-img' : ''}" data-open="${esc(p.id)}" aria-label="${esc(p.name)}">${visual(cov, p.name + ' ' + cov.name)}${off ? `<span class="tag">-${off}%</span>` : ''}${!stockOf(p) ? '<span class="tag out">نفدت</span>' : ''}</button>
+  return `<article class="card" style="${cv(cov)}"><button class="ph ${cov.img ? 'has-img' : ''}" data-open="${esc(p.id)}" aria-label="${esc(p.name)}">${visual(cov, p.name + ' ' + cov.name, 1)}${off ? `<span class="tag">-${off}%</span>` : ''}${!stockOf(p) ? '<span class="tag out">نفدت</span>' : ''}</button>
    <div class="meta"><span class="brand">${esc(p.brand)} • ${DUR[p.dur] || ''}</span><button class="name" data-open="${esc(p.id)}">${esc(p.name)}</button>
    <div class="dots">${p.colors.map(c => `<span class="sw" style="background:${hexFor(c)}" title="${esc(c.name)}"></span>`).join('')}</div>
    <div class="foot"><span class="price num">${ils(p.price)}${off ? `<span class="old">${ils(p.old)}</span>` : ''}</span>
@@ -291,7 +326,7 @@ function cartView() {
     $('#shop').onclick = () => go('home'); return;
   }
   app.innerHTML = `<div class="narrow">${progress(0)}<h2 style="margin:14px 0">سلة المشتريات</h2><div class="stack">
-   ${cart.map((i, k) => `<div class="panel line-item"><div class="mini ${i.img ? 'has-img' : ''}" style="${cv(cColor(i))}">${visual(cColor(i), i.name)}</div><div class="grow"><b>${esc(i.name)}</b><div class="muted" style="font-size:13px">${esc(i.brand)} • ${esc(i.color)}${i.power !== '0.00' ? ' • قوة ' + esc(i.power) : ''}</div><b class="price num">${ils(i.price * i.qty)}</b></div>
+   ${cart.map((i, k) => `<div class="panel line-item"><div class="mini ${i.img ? 'has-img' : ''}" style="${cv(cColor(i))}">${visual(cColor(i), i.name, 1)}</div><div class="grow"><b>${esc(i.name)}</b><div class="muted" style="font-size:13px">${esc(i.brand)} • ${esc(i.color)}${i.power !== '0.00' ? ' • قوة ' + esc(i.power) : ''}</div><b class="price num">${ils(i.price * i.qty)}</b></div>
    <div class="qty"><button data-k="${k}" data-d="1" aria-label="أكثر">+</button><span class="num">${i.qty}</span><button data-k="${k}" data-d="-1" aria-label="أقل">−</button></div></div>`).join('')}
    <div class="panel stack" style="gap:8px"><div class="summary-row"><span>المجموع</span><span class="num">${ils(cartTotal())}</span></div><div class="summary-row muted"><span>التوصيل</span><span>حسب المحافظة</span></div></div>
    ${settings.open ? '<button class="btn block" id="co">متابعة لإدخال العنوان</button>' : '<div class="banner">المتجر لا يستقبل طلبات حالياً</div>'}</div></div>`;
@@ -395,15 +430,14 @@ function payView() {
   const f = state.form; const g = f && GOV.find(x => x.k === f.gov);
   if (!g) return go('checkout');
   const total = cartTotal() + feeOf(g.k);
-  const hasBank = settings.bank && settings.bank.number;
-  if (!hasBank) pay.method = 'jawwal';
+  const ms = methods();
+  const m = ms.find(x => x.k === pay.method) || ms[0] || METHODS[0];
+  pay.method = m.k;
   app.innerHTML = `<div class="narrow">${progress(2)}<div class="stack" style="margin-top:14px">
    <div class="amount"><div style="opacity:.85">المبلغ المطلوب تحويله</div><strong>${ils(total)}</strong><div style="opacity:.85">${cart.reduce((s, i) => s + i.qty, 0)} قطعة + توصيل ${esc(g.n)}</div></div>
    <div class="panel stack"><div class="row" style="justify-content:flex-start"><span class="stepnum">1</span><b>حوّلي المبلغ</b></div>
-    ${hasBank ? `<div class="seg" role="group" aria-label="طريقة الدفع"><button type="button" data-m="jawwal" aria-pressed="${pay.method === 'jawwal'}">جوال باي</button><button type="button" data-m="bank" aria-pressed="${pay.method === 'bank'}">بنك فلسطين</button></div>` : ''}
-    ${pay.method === 'bank'
-      ? `<p class="muted" style="margin:0;font-size:14px">حوّلي من تطبيق بنك فلسطين إلى الحساب:</p>${numberRow('حساب بنك فلسطين', settings.bank.number, settings.bank.name)}`
-      : `<p class="muted" style="margin:0;font-size:14px">حوّلي من تطبيق جوال باي إلى المحفظة:</p>${numberRow('محفظة جوال باي', settings.jawwal.number, settings.jawwal.name)}`}
+    ${ms.length > 1 ? `<div class="seg" role="group" aria-label="طريقة الدفع">${ms.map(x => `<button type="button" data-m="${x.k}" aria-pressed="${pay.method === x.k}">${x.label}</button>`).join('')}</div>` : ''}
+    <p class="muted" style="margin:0;font-size:14px">${m.hint}</p>${numberRow(m.row, settings[m.k].number, settings[m.k].name)}
    </div>
    <div class="panel stack"><div class="row" style="justify-content:flex-start"><span class="stepnum">2</span><b>ارفعي صورة إشعار التحويل</b></div>
     <label class="upload req ${pay.receipt ? 'done' : ''}" for="rcpt">${pay.receipt

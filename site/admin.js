@@ -92,8 +92,8 @@ function demoDB() {
       { id: 'D1', brand: 'Desio', name: 'Sensual Beauty', price: 120, dur: 'quarterly', powers: ['0.00'], desc: '', active: false, colors: [{ name: 'رمادي فضي', stock: 2, active: true }, { name: 'عسلي', stock: 6, active: true }] },
     ],
     settings: {
-      'المتجر مفتوح للطلبات': 'نعم', 'رقم محفظة جوال باي': '0567602284', 'اسم صاحب محفظة جوال باي': '', 'رقم حساب بنك فلسطين': '0595030092', 'اسم صاحب حساب بنك فلسطين': 'روان أبو سمره',
-      'رسوم توصيل شمال غزة': '15', 'رسوم توصيل غزة': '10', 'رسوم توصيل الوسطى': '15', 'رسوم توصيل خانيونس': '20', 'حساب إنستغرام': 'yaqot_store9', 'رقم واتساب المتجر': '', 'إيميل عند كل طلب جديد': 'نعم',
+      'المتجر مفتوح للطلبات': 'نعم', 'رقم محفظة جوال باي': '0567602284', 'اسم صاحب محفظة جوال باي': '', 'رقم محفظة بال باي': '0567602284', 'اسم صاحب محفظة بال باي': '', 'رقم حساب بنك فلسطين': '0595030092', 'اسم صاحب حساب بنك فلسطين': 'روان أبو سمره',
+      'رسوم توصيل شمال غزة': '15', 'رسوم توصيل غزة': '10', 'رسوم توصيل الوسطى': '15', 'رسوم توصيل خانيونس': '20', 'حساب إنستغرام': 'yaqot_store9', 'رقم واتساب المتجر': '', 'إيميل عند كل طلب جديد': 'لا',
     },
   };
 }
@@ -154,6 +154,7 @@ let timer = null;
 function logout(expired) {
   if (!expired && token && !DEMO) call('logout').catch(() => {});
   token = null; store.set('yaqot_admin_token', null);
+  ['orders', 'products', 'settings'].forEach(k => store.set(cacheKey(k), null));
   clearInterval(timer);
   S.orders = S.products = S.settings = null;
   renderLogin(expired ? 'انتهت الجلسة، سجّلي الدخول مرة أخرى' : '');
@@ -193,12 +194,33 @@ function renderLogin(msg = '') {
 
 // ------------------------------------------------------------------ الإطار
 function start() {
+  S.orders = S.orders || cacheGet('orders');
+  S.products = S.products || cacheGet('products');
+  S.settings = S.settings || cacheGet('settings');
   shell();
-  loadOrders();
+  if (S.orders) { renderOrders(); updateBadge(); }
+  loadOrders(!!S.orders);
   clearInterval(timer);
-  timer = setInterval(() => { if (!document.hidden && S.tab === 'orders') loadOrders(true); }, 60000);
+  timer = setInterval(() => {
+    if (document.hidden) return;
+    loadOrders(true);
+    if (S.tab === 'products') loadProducts(true);
+  }, 20000);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && token && S.tab === 'orders') loadOrders(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !token) return;
+  loadOrders(true);
+  if (S.tab === 'products') loadProducts(true);
+});
+// لا نعيد رسم الصفحة وهي تكتب أو تختار أو نافذة مفتوحة
+function busy() {
+  const a = document.activeElement;
+  return !$('#modal').hidden || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+// نسخة محفوظة على الجهاز تظهر فوراً عند فتح اللوحة، ثم تتحدّث من الملف
+const cacheKey = k => 'yaqot_admin_' + k + (DEMO ? '_demo' : '');
+function cacheSet(k, v) { if (!DEMO) store.set(cacheKey(k), v); }
+function cacheGet(k) { return DEMO ? null : store.get(cacheKey(k), null); }
 
 function shell() {
   root.innerHTML = `
@@ -218,9 +240,9 @@ function shell() {
     S.tab = b.dataset.tab; S.editing = null; S.confirmDel = false;
     document.querySelectorAll('#tabs [data-tab]').forEach(x => x.setAttribute('aria-current', x === b));
     window.scrollTo(0, 0);
-    if (S.tab === 'orders') loadOrders();
-    else if (S.tab === 'products') loadProducts();
-    else if (S.tab === 'settings') loadSettings();
+    if (S.tab === 'orders') { if (S.orders) renderOrders(); loadOrders(true); }
+    else if (S.tab === 'products') { if (S.products) renderProducts(); loadProducts(true); }
+    else if (S.tab === 'settings') { if (S.settings) renderSettings(); else loadSettings(); }
     else renderHelp();
   };
 }
@@ -239,10 +261,11 @@ async function loadOrders(silent) {
     const r = await call('orders');
     const before = new Set((S.orders || []).map(o => o.number));
     const fresh = S.orders ? r.orders.filter(o => !before.has(o.number)) : [];
-    S.orders = r.orders;
+    const changed = JSON.stringify(r.orders) !== JSON.stringify(S.orders);
+    S.orders = r.orders; cacheSet('orders', S.orders);
     if (silent && fresh.length) toast(fresh.length === 1 ? 'وصل طلب جديد 🎉' : `وصلت ${fresh.length} طلبات جديدة 🎉`);
     updateBadge();
-    if (S.tab === 'orders') renderOrders();
+    if (S.tab === 'orders' && (changed || !silent) && !busy()) renderOrders();
   } catch (e) {
     if (!token) return;
     if (!silent) failed(e.message, () => loadOrders());
@@ -393,10 +416,14 @@ $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeM
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
 
 // ------------------------------------------------------------------ المنتجات
-async function loadProducts() {
+async function loadProducts(silent) {
   if (!S.products) loading();
-  try { S.products = (await call('products')).products; if (S.tab === 'products') renderProducts(); }
-  catch (e) { if (token) failed(e.message, loadProducts); }
+  try {
+    const ps = (await call('products')).products;
+    const changed = JSON.stringify(ps) !== JSON.stringify(S.products);
+    S.products = ps; cacheSet('products', ps);
+    if (S.tab === 'products' && !S.editing && (changed || !silent) && !busy()) renderProducts();
+  } catch (e) { if (token && !silent) failed(e.message, () => loadProducts()); }
 }
 
 function renderProducts() {
@@ -412,7 +439,7 @@ function renderProducts() {
       const stock = p.colors.reduce((s, c) => s + (Number(c.stock) || 0), 0);
       const c0 = p.colors.find(c => c.img) || p.colors[0] || { name: '' };
       return `<div class="prow ${p.active ? '' : 'off'}" data-id="${esc(p.id)}">
-        <div class="th">${c0.img ? `<img src="${esc(c0.img)}" alt="">` : iris(c0)}</div>
+        <div class="th">${c0.img ? `<img src="${esc(String(c0.img).replace(/([?&]sz=)w\d+/, '$1w200'))}" alt="" loading="lazy" decoding="async">` : iris(c0)}</div>
         <div class="info">
           <b>${esc(p.brand)} ${esc(p.name)}</b>
           <div class="muted" style="font-size:13px">${ils(p.price)} · ${esc(DUR[p.dur] || '')} · ${p.colors.map(c => esc(c.name)).join('، ')}</div>
@@ -553,6 +580,7 @@ function renderEditor() {
       out.id = r.id || out.id;
       const i = S.products.findIndex(x => x.id === out.id);
       if (i >= 0) S.products[i] = out; else S.products.push(out);
+      cacheSet('products', S.products);
       S.editing = null; toast(isNew ? 'تمت إضافة المنتج ✓' : 'تم حفظ التعديلات ✓'); renderProducts(); window.scrollTo(0, 0);
     } catch (er) { S.err = er.message; $('#perr').textContent = er.message; btn.disabled = false; btn.textContent = isNew ? 'إضافة المنتج' : 'حفظ التعديلات'; }
   };
@@ -573,14 +601,14 @@ function validate(p) {
 // ------------------------------------------------------------------ الإعدادات
 async function loadSettings() {
   if (!S.settings) loading();
-  try { S.settings = (await call('settings')).settings; if (S.tab === 'settings') renderSettings(); }
+  try { S.settings = (await call('settings')).settings; cacheSet('settings', S.settings); if (S.tab === 'settings') renderSettings(); }
   catch (e) { if (token) failed(e.message, loadSettings); }
 }
 function renderSettings() {
   const s = S.settings;
   const groups = [
     ['المتجر', ['المتجر مفتوح للطلبات', 'إيميل عند كل طلب جديد', 'حساب إنستغرام', 'رقم واتساب المتجر']],
-    ['أرقام الدفع (تظهر للزبونة عند الدفع)', ['رقم محفظة جوال باي', 'اسم صاحب محفظة جوال باي', 'رقم حساب بنك فلسطين', 'اسم صاحب حساب بنك فلسطين']],
+    ['أرقام الدفع (تظهر للزبونة عند الدفع — اتركي الرقم فارغاً لإخفاء الطريقة)', ['رقم محفظة جوال باي', 'اسم صاحب محفظة جوال باي', 'رقم محفظة بال باي', 'اسم صاحب محفظة بال باي', 'رقم حساب بنك فلسطين', 'اسم صاحب حساب بنك فلسطين']],
     ['رسوم التوصيل (₪)', Object.keys(s).filter(k => k.startsWith('رسوم توصيل'))],
   ];
   const used = new Set(groups.flatMap(g => g[1]));

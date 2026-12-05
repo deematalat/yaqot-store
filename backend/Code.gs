@@ -58,6 +58,8 @@ const DEFAULT_SETTINGS = [
   ['المتجر مفتوح للطلبات', 'نعم', 'اكتبي "لا" لإيقاف استقبال الطلبات مؤقتاً'],
   ['رقم محفظة جوال باي', '0567602284', ''],
   ['اسم صاحب محفظة جوال باي', '', 'اختياري — يظهر للزبونة بجانب الرقم'],
+  ['رقم محفظة بال باي', '0567602284', 'اتركيه فارغاً لإخفاء خيار بال باي'],
+  ['اسم صاحب محفظة بال باي', '', 'اختياري'],
   ['رقم حساب بنك فلسطين', '0595030092', 'اتركيه فارغاً لإخفاء خيار البنك'],
   ['اسم صاحب حساب بنك فلسطين', 'روان أبو سمره', ''],
   ['رسوم توصيل شمال غزة', 15, '₪'],
@@ -66,9 +68,11 @@ const DEFAULT_SETTINGS = [
   ['رسوم توصيل خانيونس', 20, '₪ (المواصي، البلد، الضهرة فقط)'],
   ['حساب إنستغرام', 'yaqot_store9', ''],
   ['رقم واتساب المتجر', '', 'اختياري، مثال: 970599123456'],
-  ['إيميل عند كل طلب جديد', 'نعم', 'يصل إشعار على إيميل حساب Google'],
+  ['إيميل عند كل طلب جديد', 'لا', 'يصل إشعار على إيميل حساب Google'],
   ['كلمة سر لوحة التحكم', 'yaqot2026', 'غيّريها من لوحة التحكم ← الإعدادات'],
 ];
+
+const METHOD_NAMES = { jawwal: 'جوال باي', palpay: 'بال باي', bank: 'بنك فلسطين' };
 
 const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
 
@@ -127,6 +131,7 @@ function readSettings_() {
     open: yes_(map['المتجر مفتوح للطلبات']),
     jawwal: { number: str_(map['رقم محفظة جوال باي']), name: str_(map['اسم صاحب محفظة جوال باي']) },
     bank: { number: str_(map['رقم حساب بنك فلسطين']), name: str_(map['اسم صاحب حساب بنك فلسطين']) },
+    palpay: { number: str_(map['رقم محفظة بال باي']), name: str_(map['اسم صاحب محفظة بال باي']) },
     fees: fees,
     instagram: str_(map['حساب إنستغرام']).replace(/^@/, ''),
     whatsapp: str_(map['رقم واتساب المتجر']).replace(/\D/g, ''),
@@ -187,7 +192,7 @@ function doGet(e) {
     const body = JSON.stringify({
       ok: true,
       products: publicProducts_(readProducts_()),
-      settings: { open: s.open, jawwal: s.jawwal, bank: s.bank, fees: s.fees, instagram: s.instagram, whatsapp: s.whatsapp },
+      settings: { open: s.open, jawwal: s.jawwal, bank: s.bank, palpay: s.palpay, fees: s.fees, instagram: s.instagram, whatsapp: s.whatsapp },
     });
     cache.put('catalog', body, 30);
     return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
@@ -244,9 +249,9 @@ function createOrder_(d) {
   const notes = str_(d.notes, 300);
 
   // --- الدفع والإشعار
-  const method = d.method === 'bank' ? 'bank' : d.method === 'jawwal' ? 'jawwal' : null;
+  const method = METHOD_NAMES[d.method] ? d.method : null;
   if (!method) throw new UserError('اختاري طريقة الدفع');
-  if (method === 'bank' && !settings.bank.number) throw new UserError('الدفع عبر البنك غير متاح حالياً');
+  if (!settings[method].number) throw new UserError('الدفع عبر ' + METHOD_NAMES[method] + ' غير متاح حالياً');
   const reference = str_(d.reference, 40).replace(/\s/g, '');
   const receipt = d.receipt || {};
   if (!receipt.data || !/^image\/(jpeg|png|webp|heic|heif)$/.test(receipt.type || '')) {
@@ -315,7 +320,7 @@ function createOrder_(d) {
   const row = [
     number, new Date(), STATUS.NEW, name, phone, gov.name, area, details, itemsText,
     lines.reduce((s, l) => s + l.qty, 0), subtotal, fee, total,
-    method === 'bank' ? 'بنك فلسطين' : 'جوال باي', reference,
+    METHOD_NAMES[method], reference,
     '=HYPERLINK("' + file.getUrl() + '","عرض الإشعار")', notes,
     JSON.stringify(lines.map(l => ({ id: l.id, color: l.color, qty: l.qty }))), '',
   ];
@@ -345,7 +350,7 @@ function notifyOwner_(number, name, phone, itemsText, total, method, url) {
       subject: 'طلب جديد ' + number + ' — ' + total + ' ₪',
       body: 'طلب جديد في ياقوت ستور\n\nالاسم: ' + name + '\nالجوال: ' + phone +
         '\nالمنتجات:\n' + itemsText + '\nالإجمالي: ' + total + ' ₪\nالدفع: ' +
-        (method === 'bank' ? 'بنك فلسطين' : 'جوال باي') + '\nالإشعار: ' + url +
+        METHOD_NAMES[method] + '\nالإشعار: ' + url +
         '\n\nراجعي الإشعار وغيّري الحالة في ملف الطلبات.',
     });
   } catch (err) { /* الإيميل اختياري */ }

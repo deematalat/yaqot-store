@@ -205,7 +205,17 @@ test('طلب مع إشعار: سطر جديد بالأسعار من الملف،
   assert.match(row[15], /^=HYPERLINK\("https:\/\/drive.google.com\/file\/d\/FILE\d+\/view","عرض الإشعار"\)$/);
   assert.equal(env.__.files.length, 1);
   assert.equal(stockOf(env, 'B1', 'عسلي'), 6);
-  assert.equal(env.__.mails.length, 1);
+  assert.equal(env.__.mails.length, 0, 'الإيميل مطفأ افتراضياً');
+});
+
+test('الدفع عبر بال باي يُسجَّل في الطلب ويظهر رقمه في المتجر', () => {
+  const env = ready();
+  assert.equal(catalog(env).settings.palpay.number, '0567602284');
+  const r = order(env, { method: 'palpay' });
+  assert.equal(r.ok, true, r.error);
+  const row = ordersSheet(env).getRange(2, 1, 1, 19).getValues()[0];
+  assert.equal(row[13], 'بال باي');
+  assert.match(order(env, { method: 'cash' }).error, /طريقة الدفع/);
 });
 
 test('بدون صورة إشعار لا يتم الحجز', () => {

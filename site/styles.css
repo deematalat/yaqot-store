@@ -252,3 +252,11 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .desc{color:var(--muted);margin:0;white-space:pre-line}
 .spin{width:20px;height:20px;border-radius:50%;border:2.5px solid currentColor;border-inline-end-color:transparent;animation:spin .8s linear infinite;display:inline-block}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* الصور: إطار بحجم ثابت، والصورة لا تخرج منه مهما كان مقاسها */
+.card .ph,.gallery,.mini{overflow:hidden;position:relative;min-height:0;contain:paint}
+.card .ph{aspect-ratio:4/5}
+.card .ph img,.mini img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}
+.gallery.has-img{aspect-ratio:4/5;background:color-mix(in srgb,var(--c) 10%,var(--surface))}
+.gallery.has-img img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.card .ph .tag{z-index:1}

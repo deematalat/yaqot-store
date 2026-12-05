@@ -5,7 +5,13 @@ from playwright.sync_api import sync_playwright
 SITE = sys.argv[1]
 OUT = sys.argv[2]
 os.makedirs(OUT, exist_ok=True)
-handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=SITE)
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split('?')[0] == '/config.js':  # الاختبار يتحكم بالرابط بنفسه
+            body = b"window.YAQOT_API_URL = '';"
+            self.send_response(200); self.send_header('Content-Type', 'text/javascript'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body); return
+        return super().do_GET()
+handler = functools.partial(H, directory=SITE)
 handler.log_message = lambda *a: None
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 8765), handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
